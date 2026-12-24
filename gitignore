@@ -1,0 +1,13 @@
+# Don't commit generated invitations or anything with guest names/data in it
+*.pdf
+*.xlsx
+*.xlsm
+*.json
+
+# Python cruft
+__pycache__/
+*.pyc
+
+# OS cruft
+.DS_Store
+Thumbs.db
