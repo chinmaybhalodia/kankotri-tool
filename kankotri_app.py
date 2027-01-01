@@ -86,7 +86,7 @@ class PositionPickerDialog(tk.Toplevel):
         self.canvas = tk.Canvas(
             preview_frame, bg="white", cursor="crosshair",
             yscrollcommand=v_scroll.set, xscrollcommand=h_scroll.set,
-            highlightthickness=1, highlightbackground=theme.GOLD_DIM,
+            highlightthickness=1, highlightbackground=theme.BORDER_STRONG,
         )
         v_scroll.config(command=self.canvas.yview)
         h_scroll.config(command=self.canvas.xview)
@@ -151,7 +151,7 @@ class MappingDialog(tk.Toplevel):
 
         existing = existing or {}
 
-        frm = ttk.Frame(self, padding=14)
+        frm = ttk.Frame(self, padding=theme.px(24))
         frm.pack(fill="both", expand=True)
 
         ttk.Label(frm, text="Template PDF:").grid(row=0, column=0, sticky="w")
@@ -199,6 +199,8 @@ class MappingDialog(tk.Toplevel):
         )
         ttk.Button(btns, text="Cancel", command=self.destroy).grid(row=0, column=1, padx=4)
 
+        for child in frm.winfo_children():
+            child.grid_configure(pady=6)
         self._update_outside_warning()
         self.grab_set()
 
@@ -272,44 +274,146 @@ class MappingDialog(tk.Toplevel):
 # ----------------------------------------------------------------------
 # Main application
 # ----------------------------------------------------------------------
+STEP_TITLES = ["Guest list", "Templates", "Generate"]
+
+
+class StepBar(ttk.Frame):
+    """Three clickable steps with an accent underline on the active one and
+    a check mark once a step is complete."""
+
+    def __init__(self, parent, titles, on_select):
+        super().__init__(parent)
+        self.titles = titles
+        self.on_select = on_select
+        self.done = [False] * len(titles)
+        self.active = 0
+        self.labels, self.bars = [], []
+        for i in range(len(titles)):
+            self.columnconfigure(i, weight=1, uniform="steps")
+            cell = tk.Frame(self, bg=theme.BG, cursor="hand2")
+            cell.grid(row=0, column=i, sticky="ew")
+            lbl = tk.Label(cell, bg=theme.BG, anchor="w", cursor="hand2",
+                           padx=2, pady=8, font=(theme.FONT_FAMILY, 10))
+            lbl.pack(fill="x")
+            bar = tk.Frame(cell, height=3, bg=theme.BORDER)
+            bar.pack(fill="x", padx=(0, 10))
+            for w in (cell, lbl, bar):
+                w.bind("<Button-1>", lambda e, i=i: self.on_select(i))
+            self.labels.append(lbl)
+            self.bars.append(bar)
+        self._render()
+
+    def set_active(self, index):
+        self.active = index
+        self._render()
+
+    def set_done(self, index, done):
+        self.done[index] = done
+        self._render()
+
+    def _render(self):
+        for i, (lbl, bar) in enumerate(zip(self.labels, self.bars)):
+            current = i == self.active
+            mark = "\u2713" if self.done[i] else str(i + 1)
+            lbl.configure(
+                text=f"{mark}   {self.titles[i]}",
+                fg=theme.ACCENT if current else (theme.GREEN if self.done[i] else theme.TEXT_MUTED),
+                font=(theme.FONT_FAMILY, 10, "bold" if current else "normal"),
+            )
+            bar.configure(bg=theme.ACCENT if current else (theme.GREEN if self.done[i] else theme.BORDER))
+
+
 class KankotriApp(tk.Tk):
     def __init__(self):
         super().__init__()
         theme.apply_theme(self)
         self.title("Kankotri Invitation Generator")
-        self.geometry("860x700")
-        self.minsize(760, 600)
+        self.geometry(f"{theme.px(900)}x{theme.px(820)}")
+        self.minsize(theme.px(800), theme.px(700))
 
         self.config_path = None
         self.mappings = {}  # {str(type_value): {template, page, x, y, fontsize, align}}
+        self.page_index = 0
 
         self._build_menu()
         self._build_header()
 
-        self.nb = ttk.Notebook(self)
-        self.nb.pack(fill="both", expand=True, padx=10, pady=(4, 10))
+        # Footer is packed before the page area so it is never pushed off-screen.
+        self._build_footer()
 
-        self.tab1 = ttk.Frame(self.nb)
-        self.tab2 = ttk.Frame(self.nb)
-        self.tab3 = ttk.Frame(self.nb)
-        self.nb.add(self.tab1, text="1. Guest List")
-        self.nb.add(self.tab2, text="2. Template Mapping")
-        self.nb.add(self.tab3, text="3. Generate")
+        self.pages = ttk.Frame(self)
+        self.pages.pack(fill="both", expand=True, padx=24, pady=(16, 0))
+        self.pages.columnconfigure(0, weight=1)
+        self.pages.rowconfigure(0, weight=1)
+        self.tab1, self.tab2, self.tab3 = (ttk.Frame(self.pages) for _ in range(3))
+        for tab in (self.tab1, self.tab2, self.tab3):
+            tab.grid(row=0, column=0, sticky="nsew")
 
         self._build_tab1()
         self._build_tab2()
         self._build_tab3()
+        self._show_page(0)
 
     def _build_header(self):
-        header = ttk.Frame(self, padding=(16, 14, 16, 6))
-        header.pack(fill="x")
+        header = ttk.Frame(self)
+        header.pack(fill="x", padx=24, pady=(20, 0))
         ttk.Label(header, text="Kankotri Invitation Generator", style="Heading.TLabel").pack(anchor="w")
         ttk.Label(
             header,
-            text="Guest list -> template mapping -> generate & verify",
+            text="Personalised invitation PDFs from a guest list: follow the three steps below.",
             style="SubHeading.TLabel",
-        ).pack(anchor="w")
-        ttk.Separator(self).pack(fill="x", padx=16)
+        ).pack(anchor="w", pady=(2, 12))
+        self.stepbar = StepBar(header, STEP_TITLES, self._show_page)
+        self.stepbar.pack(fill="x")
+        ttk.Separator(self).pack(fill="x", padx=24)
+
+    def _build_footer(self):
+        footer = ttk.Frame(self)
+        footer.pack(side="bottom", fill="x", padx=24, pady=16)
+        self.back_btn = ttk.Button(footer, text="Back", command=lambda: self._show_page(self.page_index - 1))
+        self.next_btn = ttk.Button(footer, text="Next", style="Accent.TButton",
+                                   command=lambda: self._show_page(self.page_index + 1))
+
+    def _show_page(self, index):
+        self.page_index = index
+        (self.tab1, self.tab2, self.tab3)[index].tkraise()
+        self.stepbar.set_active(index)
+        self.back_btn.pack_forget()
+        self.next_btn.pack_forget()
+        has_next = index < len(STEP_TITLES) - 1
+        if has_next:
+            self.next_btn.pack(side="right")
+        if index > 0:
+            self.back_btn.pack(side="right", padx=(0, 8) if has_next else 0)
+
+    # ---------------- layout helpers ----------------
+    def _card(self, parent, title, expand=False):
+        """A white, hairline-bordered section. Returns the inner frame; put
+        content on grid rows >= 1 (row 0 holds the title)."""
+        outer = tk.Frame(parent, bg=theme.BORDER)
+        outer.pack(fill="both" if expand else "x", expand=expand, pady=(0, 12))
+        inner = ttk.Frame(outer, style="Card.TFrame", padding=(theme.px(18), theme.px(14)))
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        ttk.Label(inner, text=title, style="CardTitle.TLabel").grid(
+            row=0, column=0, columnspan=4, sticky="w", pady=(0, 10))
+        return inner
+
+    def _scrolled_text(self, card, row, mono=False):
+        """A themed read-only-looking Text with a scrollbar, gridded into a card."""
+        holder = tk.Frame(card, bg=theme.BORDER_STRONG)
+        holder.grid(row=row, column=0, columnspan=4, sticky="nsew")
+        holder.columnconfigure(0, weight=1)
+        holder.rowconfigure(0, weight=1)
+        box = tk.Text(holder, height=5, wrap="word")
+        theme.style_text_widget(box, mono=mono)
+        scroll = ttk.Scrollbar(holder, orient="vertical", command=box.yview)
+        box.configure(yscrollcommand=scroll.set)
+        box.grid(row=0, column=0, sticky="nsew", padx=1, pady=1)
+        scroll.grid(row=0, column=1, sticky="ns", padx=(0, 1), pady=1)
+        return box
+
+    def _wrap_on_resize(self, label, margin=48):
+        label.bind("<Configure>", lambda e: label.configure(wraplength=max(200, e.width - margin)))
 
     # ---------------- Menu / config persistence ----------------
     def _build_menu(self):
@@ -382,12 +486,11 @@ class KankotriApp(tk.Tk):
         messagebox.showinfo("Loaded", f"Configuration loaded from:\n{path}")
 
     def _mark_tab(self, index, done):
-        base = ["1. Guest List", "2. Template Mapping", "3. Generate"][index]
-        self.nb.tab(index, text=(base + "  [done]") if done else base)
+        self.stepbar.set_done(index, done)
 
     # ---------------- Tab 1: Guest List ----------------
     def _build_tab1(self):
-        f = ttk.Frame(self.tab1, padding=16)
+        f = ttk.Frame(self.tab1)
         f.pack(fill="both", expand=True)
 
         self.excel_path_var = tk.StringVar()
@@ -398,51 +501,40 @@ class KankotriApp(tk.Tk):
         self.type_col_var = tk.StringVar()
         self._col_lookup = {}
 
-        src = ttk.LabelFrame(f, text="Source", padding=12)
-        src.pack(fill="x", pady=(0, 10))
-        ttk.Label(src, text="Guest list Excel file:").grid(row=0, column=0, sticky="w")
-        ttk.Entry(src, textvariable=self.excel_path_var, width=55, state="readonly").grid(
-            row=0, column=1, padx=6
-        )
-        ttk.Button(src, text="Browse...", command=self._browse_excel).grid(row=0, column=2)
+        src = self._card(f, "Guest list file")
+        src.columnconfigure(1, weight=1)
+        ttk.Label(src, text="Excel file", style="Card.TLabel").grid(row=1, column=0, sticky="w", padx=(0, 16))
+        ttk.Entry(src, textvariable=self.excel_path_var, state="readonly").grid(row=1, column=1, sticky="ew")
+        ttk.Button(src, text="Browse...", command=self._browse_excel).grid(row=1, column=2, padx=(8, 0))
+        ttk.Label(src, text="Sheet", style="Card.TLabel").grid(row=2, column=0, sticky="w", pady=(10, 0))
+        self.sheet_combo = ttk.Combobox(src, textvariable=self.sheet_var, state="readonly", width=32)
+        self.sheet_combo.grid(row=2, column=1, sticky="w", pady=(10, 0))
 
-        ttk.Label(src, text="Sheet:").grid(row=1, column=0, sticky="w", pady=(8, 0))
-        self.sheet_combo = ttk.Combobox(src, textvariable=self.sheet_var, state="readonly", width=30)
-        self.sheet_combo.grid(row=1, column=1, sticky="w", pady=(8, 0))
+        cols = self._card(f, "Columns")
+        cols.columnconfigure(4, weight=1)
+        ttk.Label(cols, text="Header row", style="Card.TLabel").grid(row=1, column=0, sticky="w", padx=(0, 16))
+        ttk.Spinbox(cols, from_=1, to=999, textvariable=self.header_row_var, width=6).grid(row=1, column=1, sticky="w")
+        ttk.Label(cols, text="Data starts at row", style="Card.TLabel").grid(row=1, column=2, sticky="w", padx=(28, 16))
+        ttk.Spinbox(cols, from_=1, to=9999, textvariable=self.data_start_row_var, width=6).grid(row=1, column=3, sticky="w")
+        ttk.Button(cols, text="Load column headers", command=self._load_headers).grid(row=1, column=4, sticky="e")
+        ttk.Label(
+            cols, text="The header row is where your column titles live. Data starts at the first real guest row.",
+            style="CardMuted.TLabel",
+        ).grid(row=2, column=0, columnspan=5, sticky="w", pady=(6, 12))
 
-        layout = ttk.LabelFrame(f, text="Sheet layout", padding=12)
-        layout.pack(fill="x", pady=(0, 10))
-        ttk.Label(layout, text="Header row (where column titles live):").grid(row=0, column=0, sticky="w")
-        ttk.Spinbox(layout, from_=1, to=999, textvariable=self.header_row_var, width=8).grid(
-            row=0, column=1, sticky="w"
-        )
-        ttk.Label(layout, text="Data starts at row:").grid(row=1, column=0, sticky="w", pady=(6, 0))
-        ttk.Spinbox(layout, from_=1, to=9999, textvariable=self.data_start_row_var, width=8).grid(
-            row=1, column=1, sticky="w", pady=(6, 0)
-        )
-        ttk.Button(layout, text="Load column headers", command=self._load_headers).grid(
-            row=2, column=0, pady=(10, 0), sticky="w"
-        )
+        ttk.Label(cols, text="Name column", style="Card.TLabel").grid(row=3, column=0, sticky="w", padx=(0, 16))
+        self.name_combo = ttk.Combobox(cols, textvariable=self.name_col_var, state="readonly", width=40)
+        self.name_combo.grid(row=3, column=1, columnspan=4, sticky="w")
+        ttk.Label(cols, text="Invitation type column", style="Card.TLabel").grid(
+            row=4, column=0, sticky="w", padx=(0, 16), pady=(10, 0))
+        self.type_combo = ttk.Combobox(cols, textvariable=self.type_col_var, state="readonly", width=40)
+        self.type_combo.grid(row=4, column=1, columnspan=4, sticky="w", pady=(10, 0))
 
-        cols = ttk.LabelFrame(f, text="Which column is which", padding=12)
-        cols.pack(fill="x", pady=(0, 10))
-        ttk.Label(cols, text="Name column:").grid(row=0, column=0, sticky="w")
-        self.name_combo = ttk.Combobox(cols, textvariable=self.name_col_var, state="readonly", width=38)
-        self.name_combo.grid(row=0, column=1, sticky="w", padx=6)
-        ttk.Label(cols, text="Invitation Type column:").grid(row=1, column=0, sticky="w", pady=(6, 0))
-        self.type_combo = ttk.Combobox(cols, textvariable=self.type_col_var, state="readonly", width=38)
-        self.type_combo.grid(row=1, column=1, sticky="w", padx=6, pady=(6, 0))
-
-        ttk.Button(f, text="Preview parsed rows", command=self._preview_rows, style="Accent.TButton").pack(
-            anchor="w", pady=(0, 8)
-        )
-
-        self.preview_box = tk.Text(f, height=14, wrap="word")
-        theme.style_text_widget(self.preview_box)
-        self.preview_box.pack(fill="both", expand=True)
-        self.preview_box.tag_configure("warn", foreground=theme.RED)
-        self.preview_box.tag_configure("ok", foreground=theme.GREEN)
-        self.preview_box.tag_configure("gold", foreground=theme.GOLD)
+        prev = self._card(f, "Preview", expand=True)
+        prev.columnconfigure(0, weight=1)
+        prev.rowconfigure(2, weight=1)
+        ttk.Button(prev, text="Preview parsed rows", command=self._preview_rows).grid(row=1, column=0, sticky="w", pady=(0, 10))
+        self.preview_box = self._scrolled_text(prev, row=2)
 
     def _browse_excel(self):
         path = filedialog.askopenfilename(title="Choose guest list Excel", filetypes=[("Excel files", "*.xlsx *.xlsm")])
@@ -514,7 +606,7 @@ class KankotriApp(tk.Tk):
                 box.insert(tk.END, f"Row {row['row']}: name='{row['name']}'  type={row['type']!r}\n")
 
         types = excel_engine.unique_types(rows)
-        box.insert(tk.END, f"\nUnique invitation types found: {types}\n", "gold")
+        box.insert(tk.END, f"\nUnique invitation types found: {types}\n", "info")
 
         missing_name = excel_engine.rows_missing_name(rows)
         missing_type = excel_engine.rows_missing_type(rows)
@@ -528,7 +620,7 @@ class KankotriApp(tk.Tk):
         if dups:
             box.insert(tk.END, f"Info: {len(dups)} name(s) appear on more than one row — these will get "
                                 f"'(2)', '(3)' filename suffixes: {list(dups.keys())[:5]}"
-                                f"{' ...' if len(dups) > 5 else ''}\n", "gold")
+                                f"{' ...' if len(dups) > 5 else ''}\n", "info")
         if not missing_name and not missing_type:
             box.insert(tk.END, "OK: every row has both a name and an invitation type.\n", "ok")
 
@@ -536,39 +628,50 @@ class KankotriApp(tk.Tk):
 
     # ---------------- Tab 2: Template Mapping ----------------
     def _build_tab2(self):
-        f = ttk.Frame(self.tab2, padding=16)
+        f = ttk.Frame(self.tab2)
         f.pack(fill="both", expand=True)
 
         self.source_folder_var = tk.StringVar()
 
-        src = ttk.LabelFrame(f, text="Source template folder (read-only — never written to)", padding=12)
-        src.pack(fill="x", pady=(0, 10))
-        ttk.Entry(src, textvariable=self.source_folder_var, width=55, state="readonly").grid(
-            row=0, column=0, padx=4, sticky="w"
-        )
-        ttk.Button(src, text="Browse...", command=self._browse_source_folder).grid(row=0, column=1)
+        src = self._card(f, "Template folder")
+        src.columnconfigure(0, weight=1)
+        ttk.Entry(src, textvariable=self.source_folder_var, state="readonly").grid(row=1, column=0, sticky="ew")
+        ttk.Button(src, text="Browse...", command=self._browse_source_folder).grid(row=1, column=1, padx=(8, 0))
+        ttk.Label(src, text="Read-only: the tool never writes anything to this folder.",
+                  style="CardMuted.TLabel").grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
-        ttk.Button(
-            f, text="Scan invitation types from Guest List tab",
-            command=self._refresh_type_table, style="Accent.TButton",
-        ).pack(anchor="w", pady=(0, 10))
+        types = self._card(f, "Invitation types", expand=True)
+        types.columnconfigure(0, weight=1)
+        types.rowconfigure(2, weight=1)
+        ttk.Label(types, text="Double-click a type to set its template, page and name position.",
+                  style="CardMuted.TLabel").grid(row=1, column=0, sticky="w", pady=(0, 10))
+        ttk.Button(types, text="Scan from guest list", command=self._refresh_type_table).grid(
+            row=1, column=1, sticky="e", pady=(0, 10))
 
+        table = ttk.Frame(types, style="Card.TFrame")
+        table.grid(row=2, column=0, columnspan=2, sticky="nsew")
+        table.columnconfigure(0, weight=1)
+        table.rowconfigure(0, weight=1)
         columns = ("type", "template", "page", "position", "fontsize", "align")
-        self.tree = ttk.Treeview(f, columns=columns, show="headings", height=10)
-        for col, label, w in [
-            ("type", "Invitation Type", 110),
-            ("template", "Template file", 240),
-            ("page", "Page", 50),
-            ("position", "Position", 120),
-            ("fontsize", "Font size", 70),
-            ("align", "Align", 60),
+        self.tree = ttk.Treeview(table, columns=columns, show="headings", height=6)
+        for col, label, w, stretch in [
+            ("type", "Invitation Type", 120, False),
+            ("template", "Template file", 240, True),
+            ("page", "Page", 60, False),
+            ("position", "Position", 120, False),
+            ("fontsize", "Font size", 80, False),
+            ("align", "Align", 70, False),
         ]:
-            self.tree.heading(col, text=label)
-            self.tree.column(col, width=w)
-        self.tree.pack(fill="both", expand=True, pady=(0, 8))
+            self.tree.heading(col, text=label, anchor="w")
+            self.tree.column(col, width=theme.px(w), stretch=stretch, anchor="w")
+        scroll = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
         self.tree.tag_configure("unconfigured", foreground=theme.RED)
 
-        ttk.Button(f, text="Configure selected type", command=self._configure_selected).pack(anchor="w")
+        ttk.Button(types, text="Configure selected type", command=self._configure_selected).grid(
+            row=3, column=0, columnspan=2, sticky="w", pady=(12, 0))
         self.tree.bind("<Double-1>", lambda e: self._configure_selected())
 
     def _browse_source_folder(self):
@@ -630,7 +733,7 @@ class KankotriApp(tk.Tk):
 
     # ---------------- Tab 3: Generate ----------------
     def _build_tab3(self):
-        f = ttk.Frame(self.tab3, padding=16)
+        f = ttk.Frame(self.tab3)
         f.pack(fill="both", expand=True)
 
         self.target_folder_var = tk.StringVar()
@@ -638,54 +741,47 @@ class KankotriApp(tk.Tk):
         self.suffix_var = tk.StringVar()
         self.font_file_var = tk.StringVar()
 
-        out = ttk.LabelFrame(f, text="Output", padding=12)
-        out.pack(fill="x", pady=(0, 10))
-        ttk.Label(out, text="Target output folder:").grid(row=0, column=0, sticky="w")
-        ttk.Entry(out, textvariable=self.target_folder_var, width=50, state="readonly").grid(
-            row=0, column=1, padx=6
-        )
-        ttk.Button(out, text="Browse...", command=self._browse_target_folder).grid(row=0, column=2)
-        ttk.Button(out, text="Clear target folder...", command=self._clear_target_folder,
-                   style="Danger.TButton").grid(row=0, column=3, padx=(8, 0))
+        out = self._card(f, "Output")
+        out.columnconfigure(1, weight=1)
+        ttk.Label(out, text="Output folder", style="Card.TLabel").grid(row=1, column=0, sticky="w", padx=(0, 16))
+        ttk.Entry(out, textvariable=self.target_folder_var, state="readonly").grid(row=1, column=1, sticky="ew")
+        ttk.Button(out, text="Browse...", command=self._browse_target_folder).grid(row=1, column=2, padx=(8, 0))
 
-        ttk.Label(out, text="Filename prefix (optional):").grid(row=1, column=0, sticky="w", pady=(8, 0))
-        ttk.Entry(out, textvariable=self.prefix_var, width=22).grid(row=1, column=1, sticky="w", pady=(8, 0))
-        ttk.Label(out, text="Filename suffix (optional):").grid(row=2, column=0, sticky="w")
-        ttk.Entry(out, textvariable=self.suffix_var, width=22).grid(row=2, column=1, sticky="w")
+        ttk.Label(out, text="Filename", style="Card.TLabel").grid(row=2, column=0, sticky="w", pady=(10, 0))
+        name_row = ttk.Frame(out, style="Card.TFrame")
+        name_row.grid(row=2, column=1, columnspan=2, sticky="w", pady=(10, 0))
+        ttk.Entry(name_row, textvariable=self.prefix_var, width=16).grid(row=0, column=0)
+        ttk.Label(name_row, text="  Guest Name  ", style="CardMuted.TLabel").grid(row=0, column=1)
+        ttk.Entry(name_row, textvariable=self.suffix_var, width=16).grid(row=0, column=2)
+        ttk.Label(name_row, text=".pdf   (prefix and suffix are optional)",
+                  style="CardMuted.TLabel").grid(row=0, column=3, padx=(8, 0))
 
-        ttk.Label(
-            out, text="Custom font file (.ttf) — needed for Gujarati / other non-Latin scripts:"
-        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        ttk.Entry(out, textvariable=self.font_file_var, width=45, state="readonly").grid(
-            row=4, column=0, columnspan=2, sticky="w"
-        )
-        ttk.Button(out, text="Browse...", command=self._browse_font_file).grid(row=4, column=2, sticky="w")
-
+        ttk.Label(out, text="Custom font", style="Card.TLabel").grid(row=3, column=0, sticky="w", pady=(10, 0))
+        ttk.Entry(out, textvariable=self.font_file_var, state="readonly").grid(row=3, column=1, sticky="ew", pady=(10, 0))
+        ttk.Button(out, text="Browse...", command=self._browse_font_file).grid(row=3, column=2, padx=(8, 0), pady=(10, 0))
         note = ttk.Label(
-            f,
-            text="Note on complex scripts: text is embedded correctly and the automated check below "
-                 "confirms that, but it can't see whether glyphs render with correct shaping (conjuncts, "
-                 "matras). For Gujarati, generate a small pilot batch first and visually open a few "
+            out,
+            text="A .ttf font is needed for Gujarati or other non-Latin scripts. Text is embedded correctly "
+                 "and the automated check confirms that, but it can't see whether glyphs render with correct "
+                 "shaping (conjuncts, matras). For Gujarati, generate a small pilot batch first and open a few "
                  "outputs before running the full list.",
-            style="Muted.TLabel", wraplength=780, justify="left",
+            style="CardMuted.TLabel", justify="left",
         )
-        note.pack(fill="x", pady=(0, 10))
+        note.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        self._wrap_on_resize(note, margin=80)
 
-        btns = ttk.Frame(f)
-        btns.pack(pady=(0, 10))
-        ttk.Button(btns, text="Validate", command=self._validate).grid(row=0, column=0, padx=4)
-        ttk.Button(btns, text="Generate All", command=self._generate_all, style="Accent.TButton").grid(
-            row=0, column=1, padx=4
-        )
+        actions = ttk.Frame(f)
+        actions.pack(fill="x", pady=(0, 12))
+        ttk.Button(actions, text="Clear target folder...", command=self._clear_target_folder,
+                   style="Danger.TButton").pack(side="left")
+        ttk.Button(actions, text="Generate All", command=self._generate_all,
+                   style="Accent.TButton").pack(side="right")
+        ttk.Button(actions, text="Validate", command=self._validate).pack(side="right", padx=(0, 8))
 
-        self.log_box = tk.Text(f, height=20, wrap="word")
-        theme.style_text_widget(self.log_box)
-        self.log_box.pack(fill="both", expand=True)
-        self.log_box.tag_configure("warn", foreground=theme.RED)
-        self.log_box.tag_configure("ok", foreground=theme.GREEN)
-        self.log_box.tag_configure("gold", foreground=theme.GOLD)
-        self.log_box.tag_configure("bold_ok", foreground=theme.GREEN, font=(theme.FONT_FAMILY, 11, "bold"))
-        self.log_box.tag_configure("bold_warn", foreground=theme.RED, font=(theme.FONT_FAMILY, 11, "bold"))
+        log = self._card(f, "Activity", expand=True)
+        log.columnconfigure(0, weight=1)
+        log.rowconfigure(1, weight=1)
+        self.log_box = self._scrolled_text(log, row=1, mono=True)
 
     def _browse_target_folder(self):
         path = filedialog.askdirectory(title="Choose target output folder")
@@ -812,7 +908,7 @@ class KankotriApp(tk.Tk):
         if warnings:
             self._log("")
             for w in warnings:
-                self._log("Info: " + w, "gold")
+                self._log("Info: " + w, "info")
 
         return not problems, rows
 
@@ -897,6 +993,7 @@ class KankotriApp(tk.Tk):
         else:
             verified = sum(1 for r in report_rows if r["VerificationStatus"] == "OK")
             self._log(f"\nALL {verified} GENERATED INVITATION(S) VERIFIED OK", "bold_ok")
+            self._mark_tab(2, True)
             messagebox.showinfo(
                 "Generation complete",
                 f"{success} invitation(s) generated and verified.\n{skipped} skipped — see log.",
@@ -928,7 +1025,7 @@ class KankotriApp(tk.Tk):
                 writer.writeheader()
                 for r in report_rows:
                     writer.writerow(r)
-            self._log(f"\nReport written: {os.path.basename(report_path)}", "gold")
+            self._log(f"\nReport written: {os.path.basename(report_path)}", "info")
         except Exception as e:
             self._log(f"\nCould not write report CSV: {e}", "warn")
 
@@ -940,14 +1037,15 @@ class KankotriApp(tk.Tk):
             self._log(
                 f"\n{len(orphans)} PDF(s) in the target folder were NOT produced by this run "
                 f"(likely left over from an earlier run) — double-check before sending anything out:",
-                "gold",
+                "info",
             )
             for o in orphans[:20]:
-                self._log(f"   - {o}", "gold")
+                self._log(f"   - {o}", "info")
             if len(orphans) > 20:
-                self._log(f"   ... and {len(orphans) - 20} more", "gold")
+                self._log(f"   ... and {len(orphans) - 20} more", "info")
 
 
 if __name__ == "__main__":
+    theme.enable_hidpi()
     app = KankotriApp()
     app.mainloop()
