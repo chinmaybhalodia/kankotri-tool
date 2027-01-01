@@ -1,13 +1,19 @@
 # Kankotri Invitation Generator
 
+## Files
+
+- `kankotri_app.py` — run this one (`python kankotri_app.py`)
+- `excel_engine.py`, `pdf_engine.py`, `theme.py` — supporting modules, keep
+  them in the same folder as `kankotri_app.py`
+
 ## 1. One-time setup
 
 ```
 pip install pymupdf
 ```
 
-(`openpyxl` is already on your machine via Anaconda, so nothing else is needed.
-`tkinter` ships with your Python install.)
+(`openpyxl` is already on your machine via Anaconda. `tkinter` ships with
+your Python install.)
 
 ## 2. Run it
 
@@ -15,67 +21,85 @@ pip install pymupdf
 python kankotri_app.py
 ```
 
-## 3. Using it — Guest List tab
+## 3. Guest List tab
 
-- Browse to your Excel file.
-- Pick the sheet (for your current test file: `Invite List`).
-- Set **Header row** to the row your column titles are on (your test file: row 2).
-- Set **Data starts at row** to the first actual guest row — skip any sub-header
-  row in between (your test file: row 4, since row 3 holds the Single/Couple/Family
-  sub-headers).
-- Click **Load column headers**, then pick the Name column and the Invitation
-  Type column from the dropdowns (for your test file: `B : Name` and
-  `Q : Invitation Type`).
-- Click **Preview parsed rows** to sanity-check before moving on.
+- Browse to your Excel file, pick the sheet.
+- Set **Header row** to where your column titles live, and **Data starts
+  at row** to the first real guest row (skip any sub-header row in between).
+- **Load column headers**, then pick the Name column and Invitation Type
+  column from the dropdowns.
+- **Preview parsed rows** — this now also flags:
+  - rows with a type but no name (can't generate these),
+  - rows with a name but no invitation type (can't generate these either),
+  - names that appear more than once (not an error — just a heads-up that
+    they'll get `(2)`, `(3)` filename suffixes).
+- Invitation-type values are normalized automatically, so `1`, `"1"`, `1.0`
+  and `" 1 "` in different rows are all treated as the same type — a common
+  way hand-filled Excel sheets drift without anyone noticing.
 
 ## 4. Template Mapping tab
 
-- Browse to your source template folder (this folder is only ever read from —
-  the tool never writes or modifies anything inside it).
-- Click **Scan invitation types from Guest List tab** — this lists every
-  distinct Invitation Type value found in your sheet (e.g. 1, 2, 3).
-- For each one, select its row and click **Configure selected type**:
-  - choose its template PDF,
-  - set the page number the main invite page is on,
-  - click **Preview page / click to set position** — the page renders and you
-    click exactly where the name should start. Left/center/right alignment
-    then controls which side of that click point the name grows from.
-  - set font size.
-- Repeat for every invitation type value.
+- Browse to your source template folder (read-only — never written to).
+- **Scan invitation types from Guest List tab**, then for each type:
+  select its row → **Configure selected type** → choose the template PDF,
+  page number, font size, alignment, and click on the rendered page to set
+  the name position. A warning appears if the chosen template file lives
+  outside your configured source folder (easy mistake to make with similarly
+  named draft files lying around).
 
 ## 5. Generate tab
 
-- Choose the target output folder (must be different from the source folder).
-- Optional filename **prefix**/**suffix** — applied to every output file,
-  e.g. prefix `Kankotri - ` + name `Ramesh Patel` + suffix ` - Final` →
-  `Kankotri - Ramesh Patel - Final.pdf`.
-- Optional **custom font file (.ttf)** — leave blank for English/Latin names.
-  For Gujarati names, point this at a Gujarati-capable font
-  (e.g. Noto Sans Gujarati — free, search "Noto Sans Gujarati download").
-  Since you said English and Gujarati will be separate runs (separate sheet +
-  separate templates), just set this field before each run as needed.
-- Click **Validate** first — it flags missing mappings, missing template
-  files, rows with a type but no name, source/target folder problems, etc.
-  without writing anything.
-- Click **Generate All** — creates one PDF per guest in the target folder,
-  named `<prefix><Guest Name><suffix>.pdf`. If two guests sanitize to the
-  same filename, the second is saved as `Name (2).pdf` rather than
-  overwriting the first.
+- Choose the target output folder, optional filename prefix/suffix, and an
+  optional custom `.ttf` font file (needed for Gujarati or any non-Latin
+  script — the default font only covers English/Latin text).
+- **Validate** checks everything before anything is written: missing
+  mappings, missing/blank names or types, template files that no longer
+  exist, and warns if the target folder already has PDFs in it from an
+  earlier run (see "Clear target folder" below).
+- **Generate All**:
+  1. Stamps and saves one PDF per guest.
+  2. **Re-opens every generated PDF and verifies it** — confirms the page
+     count matches the template and that the guest's name is actually
+     present in the extracted text of the stamped page. This catches the
+     wrong template being picked, the position landing off-page, or a
+     blank/corrupted stamp.
+  3. Writes a `kankotri_report_<timestamp>.csv` into the target folder —
+     one row per guest with their row number, name, type, template, output
+     filename, and both the generation and verification status. Keep this
+     as your audit trail.
+  4. Flags any PDF sitting in the target folder that wasn't produced by
+     this run (likely left over from an earlier attempt) so you don't
+     accidentally send out a stale file alongside the corrected ones.
+- **Clear target folder...** deletes only the PDFs and report CSVs this
+  tool previously generated into that folder (nothing else) — use this
+  before a clean re-run so old and new output never sit side by side.
+
+### A real limitation worth knowing about (Gujarati / non-Latin names)
+
+The verification pass confirms the _correct Unicode text_ was embedded in
+each PDF — but it can't see whether the glyphs are visually shaped
+correctly. Gujarati (like other Indic scripts) needs conjunct-consonant
+and matra reordering that simple text-stamping doesn't perform. A name
+could pass the automated check while still looking subtly wrong on the
+page. **Before running your full Gujarati batch, generate a small pilot
+(5–10 names) and open those PDFs yourself to visually confirm the
+rendering looks right.** This mirrors the same pilot-testing instinct you
+started this whole project with — just pointed at this one specific risk.
 
 ## 6. Reusing your setup
 
-**File → Save configuration...** saves everything (Excel path, sheet, header
-row, columns, source/target folders, and all your invitation-type → template
-mappings) to a `.json` file. **File → Load configuration...** brings it all
-back — useful for re-running after fixing something in the sheet, or as a
-starting point for the Gujarati run (load it, then just re-point the Excel
-file, sheet, source folder and template mappings to the Gujarati versions).
+**File → Save configuration...** / **Load configuration...** persist the
+whole setup (Excel path, sheet, columns, folders, and every invitation-type
+→ template mapping) to a `.json` file — handy for re-runs, or as a starting
+point for a separate Gujarati run (load it, then re-point the Excel file,
+sheet, source folder and mappings to the Gujarati versions).
 
 ## Notes
 
 - The source template folder is never written to; all output goes only to
   the target folder you pick.
-- A row with an Invitation Type but a blank name is kept and flagged rather
-  than silently dropped, so you can catch sheet mistakes.
-- Validation runs automatically before Generate, so a bad mapping can't
-  half-run a batch — it tells you what's missing first.
+- Filenames are sanitized for Windows (illegal characters stripped), and a
+  genuine duplicate filename gets a `(2)`, `(3)` suffix rather than
+  overwriting an earlier file.
+- One bad row (missing font glyph, odd character, whatever) is caught and
+  logged without aborting the rest of the batch.
